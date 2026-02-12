@@ -50,6 +50,7 @@ fn main() {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct TwoSidedRange {
     offset: u64,
     len_left: u64,
@@ -194,19 +195,20 @@ fn sort_and_merge_damage_ranges(file_len: u64, damage_ranges: &mut Vec<Range<u64
         range.end = std::cmp::min(range.end, file_len);
 
         if range.is_empty() {
-            damage_ranges.pop();
+            damage_ranges.remove(i);
             continue;
         }
 
         if let Some(last_range) = last_range {
             if last_range.end >= range.start {
                 last_range.end = std::cmp::max(last_range.end, range.end);
-                damage_ranges.pop();
+                damage_ranges.remove(i);
             }
         }
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct ReconstructionStep {
     file_idx: usize,
     range: Range<u64>,
@@ -268,4 +270,428 @@ fn reconstruct_file(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_damaged_files() {
+        assert_eq!(
+            parse_damaged_files(vec![vec![OsString::from("dir/file")]], None).unwrap(),
+            vec![(PathBuf::from("dir/file"), vec![])]
+        );
+
+        assert_eq!(
+            parse_damaged_files(vec![vec![OsString::from("dir/file"), OsString::from("12234:12")]], None).unwrap(),
+            vec![(
+                PathBuf::from("dir/file"),
+                vec![TwoSidedRange {
+                    offset: 12234,
+                    len_left: 0,
+                    len_right: 12
+                }]
+            )]
+        );
+
+        assert_eq!(
+            parse_damaged_files(
+                vec![
+                    vec![
+                        OsString::from("dir/file1"),
+                        OsString::from("12234:12"),
+                        OsString::from("23:2")
+                    ],
+                    vec![
+                        OsString::from("dir/file2"),
+                        OsString::from("12234:9:34"),
+                        OsString::from("23:2:0")
+                    ]
+                ],
+                None
+            )
+            .unwrap(),
+            vec![
+                (
+                    PathBuf::from("dir/file1"),
+                    vec![
+                        TwoSidedRange {
+                            offset: 12234,
+                            len_left: 0,
+                            len_right: 12
+                        },
+                        TwoSidedRange {
+                            offset: 23,
+                            len_left: 0,
+                            len_right: 2
+                        }
+                    ]
+                ),
+                (
+                    PathBuf::from("dir/file2"),
+                    vec![
+                        TwoSidedRange {
+                            offset: 12234,
+                            len_left: 9,
+                            len_right: 34
+                        },
+                        TwoSidedRange {
+                            offset: 23,
+                            len_left: 2,
+                            len_right: 0
+                        }
+                    ]
+                )
+            ]
+        );
+
+        assert!(parse_damaged_files(vec![vec![OsString::from("dir/file"), OsString::from("4561")]], None).is_err());
+        assert!(parse_damaged_files(vec![vec![OsString::from("dir/file"), OsString::from("4561:abc")]], None).is_err());
+        assert!(
+            parse_damaged_files(
+                vec![vec![OsString::from("dir/file"), OsString::from("4561:abc:def")]],
+                None
+            )
+            .is_err()
+        );
+        assert!(parse_damaged_files(vec![vec![OsString::from("dir/file"), OsString::from("4561:-1")]], None).is_err());
+        assert!(
+            parse_damaged_files(
+                vec![vec![
+                    OsString::from("dir/file"),
+                    OsString::from("4561:9999999999999999999999999999999999999")
+                ]],
+                None
+            )
+            .is_err()
+        );
+
+        assert_eq!(
+            parse_damaged_files(vec![vec![OsString::from("dir/file")]], Some((0, 0))).unwrap(),
+            vec![(PathBuf::from("dir/file"), vec![])]
+        );
+
+        assert_eq!(
+            parse_damaged_files(
+                vec![vec![OsString::from("dir/file"), OsString::from("12234:12")]],
+                Some((0, 0))
+            )
+            .unwrap(),
+            vec![(
+                PathBuf::from("dir/file"),
+                vec![TwoSidedRange {
+                    offset: 12234,
+                    len_left: 0,
+                    len_right: 12
+                }]
+            )]
+        );
+
+        assert_eq!(
+            parse_damaged_files(
+                vec![
+                    vec![
+                        OsString::from("dir/file1"),
+                        OsString::from("12234:12"),
+                        OsString::from("23:2")
+                    ],
+                    vec![
+                        OsString::from("dir/file2"),
+                        OsString::from("12234:9:34"),
+                        OsString::from("23:2:0")
+                    ]
+                ],
+                Some((0, 0))
+            )
+            .unwrap(),
+            vec![
+                (
+                    PathBuf::from("dir/file1"),
+                    vec![
+                        TwoSidedRange {
+                            offset: 12234,
+                            len_left: 0,
+                            len_right: 12
+                        },
+                        TwoSidedRange {
+                            offset: 23,
+                            len_left: 0,
+                            len_right: 2
+                        }
+                    ]
+                ),
+                (
+                    PathBuf::from("dir/file2"),
+                    vec![
+                        TwoSidedRange {
+                            offset: 12234,
+                            len_left: 9,
+                            len_right: 34
+                        },
+                        TwoSidedRange {
+                            offset: 23,
+                            len_left: 2,
+                            len_right: 0
+                        }
+                    ]
+                )
+            ]
+        );
+
+        assert_eq!(
+            parse_damaged_files(vec![vec![OsString::from("dir/file")]], Some((1024, 4096))).unwrap(),
+            vec![(PathBuf::from("dir/file"), vec![])]
+        );
+
+        assert_eq!(
+            parse_damaged_files(
+                vec![vec![OsString::from("dir/file"), OsString::from("12234:12")]],
+                Some((1024, 4096))
+            )
+            .unwrap(),
+            vec![(
+                PathBuf::from("dir/file"),
+                vec![TwoSidedRange {
+                    offset: 12234,
+                    len_left: 0,
+                    len_right: 12
+                }]
+            )]
+        );
+
+        assert_eq!(
+            parse_damaged_files(
+                vec![vec![OsString::from("dir/file"), OsString::from("12234")]],
+                Some((1024, 4096))
+            )
+            .unwrap(),
+            vec![(
+                PathBuf::from("dir/file"),
+                vec![TwoSidedRange {
+                    offset: 12234,
+                    len_left: 1024,
+                    len_right: 4096
+                }]
+            )]
+        );
+
+        assert_eq!(
+            parse_damaged_files(
+                vec![
+                    vec![
+                        OsString::from("dir/file1"),
+                        OsString::from("12234:12"),
+                        OsString::from("23:2")
+                    ],
+                    vec![
+                        OsString::from("dir/file2"),
+                        OsString::from("12234:9:34"),
+                        OsString::from("23:2:0")
+                    ]
+                ],
+                Some((1024, 4096))
+            )
+            .unwrap(),
+            vec![
+                (
+                    PathBuf::from("dir/file1"),
+                    vec![
+                        TwoSidedRange {
+                            offset: 12234,
+                            len_left: 0,
+                            len_right: 12
+                        },
+                        TwoSidedRange {
+                            offset: 23,
+                            len_left: 0,
+                            len_right: 2
+                        }
+                    ]
+                ),
+                (
+                    PathBuf::from("dir/file2"),
+                    vec![
+                        TwoSidedRange {
+                            offset: 12234,
+                            len_left: 9,
+                            len_right: 34
+                        },
+                        TwoSidedRange {
+                            offset: 23,
+                            len_left: 2,
+                            len_right: 0
+                        }
+                    ]
+                )
+            ]
+        );
+
+        assert_eq!(
+            parse_damaged_files(
+                vec![
+                    vec![
+                        OsString::from("dir/file1"),
+                        OsString::from("12234"),
+                        OsString::from("23")
+                    ],
+                    vec![
+                        OsString::from("dir/file2"),
+                        OsString::from("12234"),
+                        OsString::from("23")
+                    ]
+                ],
+                Some((1024, 4096))
+            )
+            .unwrap(),
+            vec![
+                (
+                    PathBuf::from("dir/file1"),
+                    vec![
+                        TwoSidedRange {
+                            offset: 12234,
+                            len_left: 1024,
+                            len_right: 4096,
+                        },
+                        TwoSidedRange {
+                            offset: 23,
+                            len_left: 1024,
+                            len_right: 4096,
+                        }
+                    ]
+                ),
+                (
+                    PathBuf::from("dir/file2"),
+                    vec![
+                        TwoSidedRange {
+                            offset: 12234,
+                            len_left: 1024,
+                            len_right: 4096,
+                        },
+                        TwoSidedRange {
+                            offset: 23,
+                            len_left: 1024,
+                            len_right: 4096,
+                        }
+                    ]
+                )
+            ]
+        );
+    }
+
+    #[test]
+    fn test_sort_and_merge_damage_ranges() {
+        let mut ranges = vec![];
+        sort_and_merge_damage_ranges(4096, &mut ranges);
+        assert_eq!(ranges, vec![]);
+
+        let mut ranges = vec![0..50];
+        sort_and_merge_damage_ranges(4096, &mut ranges);
+        assert_eq!(ranges, vec![0..50]);
+
+        let mut ranges = vec![0..5, 8..10];
+        sort_and_merge_damage_ranges(4096, &mut ranges);
+        assert_eq!(ranges, vec![8..10, 0..5]);
+
+        let mut ranges = vec![0..9, 8..10, 100..150, 110..120];
+        sort_and_merge_damage_ranges(4096, &mut ranges);
+        assert_eq!(ranges, vec![100..150, 0..10]);
+
+        let mut ranges = vec![110..120, 0..9, 8..10, 100..150];
+        sort_and_merge_damage_ranges(4096, &mut ranges);
+        assert_eq!(ranges, vec![100..150, 0..10]);
+
+        let mut ranges = vec![0..5, 8..10, 200..200];
+        sort_and_merge_damage_ranges(4096, &mut ranges);
+        assert_eq!(ranges, vec![8..10, 0..5]);
+    }
+
+    #[test]
+    fn test_create_reconstruction_plan() {
+        let mut ranges = vec![vec![]];
+        assert_eq!(
+            create_reconstruction_plan(4096, &mut ranges),
+            Ok(vec![ReconstructionStep {
+                file_idx: 0,
+                range: 0..4096
+            }])
+        );
+
+        let mut ranges = vec![vec![], vec![]];
+        assert_eq!(
+            create_reconstruction_plan(4096, &mut ranges),
+            Ok(vec![ReconstructionStep {
+                file_idx: 0,
+                range: 0..4096
+            }])
+        );
+
+        let mut ranges = vec![vec![0..5], vec![]];
+        assert_eq!(
+            create_reconstruction_plan(4096, &mut ranges),
+            Ok(vec![ReconstructionStep {
+                file_idx: 1,
+                range: 0..4096
+            }])
+        );
+
+        let mut ranges = vec![vec![48..100], vec![]];
+        assert_eq!(
+            create_reconstruction_plan(4096, &mut ranges),
+            Ok(vec![
+                ReconstructionStep {
+                    file_idx: 0,
+                    range: 0..48
+                },
+                ReconstructionStep {
+                    file_idx: 1,
+                    range: 48..4096
+                }
+            ])
+        );
+
+        let mut ranges = vec![vec![48..100], vec![500..1000]];
+        assert_eq!(
+            create_reconstruction_plan(4096, &mut ranges),
+            Ok(vec![
+                ReconstructionStep {
+                    file_idx: 0,
+                    range: 0..48
+                },
+                ReconstructionStep {
+                    file_idx: 1,
+                    range: 48..500
+                },
+                ReconstructionStep {
+                    file_idx: 0,
+                    range: 500..4096
+                }
+            ])
+        );
+
+        let mut ranges = vec![vec![48..100], vec![500..1000], vec![]];
+        assert_eq!(
+            create_reconstruction_plan(4096, &mut ranges),
+            Ok(vec![
+                ReconstructionStep {
+                    file_idx: 0,
+                    range: 0..48
+                },
+                ReconstructionStep {
+                    file_idx: 1,
+                    range: 48..500
+                },
+                ReconstructionStep {
+                    file_idx: 0,
+                    range: 500..4096
+                }
+            ])
+        );
+
+        let mut ranges = vec![vec![0..100], vec![0..1000]];
+        assert_eq!(create_reconstruction_plan(4096, &mut ranges), Err(0));
+
+        let mut ranges = vec![vec![48..100], vec![60..1000]];
+        assert_eq!(create_reconstruction_plan(4096, &mut ranges), Err(60));
+    }
 }
